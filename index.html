@@ -71,9 +71,21 @@
           </div>
         </div>
 
+        <div class="debug-panel" id="debugPanel" aria-live="polite">
+          <span>Video: <b id="debugVideo">idle</b></span>
+          <span>Hand: <b id="debugHand">not detected</b></span>
+          <span>Gesture phase: <b id="debugPhase">wake</b></span>
+          <span>Touch: <b id="debugTouch">idle</b></span>
+          <span>Wave progress: <b id="debugProgress">0%</b></span>
+        </div>
+
         <div class="status-card">
           <p id="statusText">张开手掌，唤醒蛋糕</p>
         </div>
+
+        <button class="skip-gesture-button" id="skipGestureButton" type="button">
+          跳过手势，直接吹灭蜡烛
+        </button>
 
         <div id="successPanel" class="success-panel" hidden>
           <p class="eyebrow">WISH COMPLETE</p>

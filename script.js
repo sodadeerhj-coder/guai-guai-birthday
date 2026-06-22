@@ -21,7 +21,7 @@ const CONFIG = {
   candleCount: 3,
   enableCameraMode: true,
   mediapipePath: "./assets/vendor/mediapipe/",
-  waveSecondsToWish: 3,
+  waveSecondsToWish: 1.8,
 };
 
 class ParticleCake {
@@ -309,6 +309,7 @@ class ParticleCake {
   }
 
   completeWish() {
+    if (this.successStarted) return;
     this.mode = "success";
     this.successStarted = true;
     this.candles.forEach((_, index) => this.extinguishCandle(index));
@@ -601,6 +602,9 @@ class GestureController {
     this.running = false;
     this.touchMode = false;
     this.palmSeen = false;
+    this.handDetected = false;
+    this.gesturePhase = "wake";
+    this.waveProgress = 0;
     this.waveStartedAt = 0;
     this.lastX = null;
     this.lastMoveAt = 0;
@@ -609,12 +613,18 @@ class GestureController {
     this.directionChanges = 0;
     this.success = false;
     this.pointerActive = false;
+    this.touchEnabled = false;
+    this.touchActive = false;
     this.touchLastX = null;
     this.touchWaveStartedAt = 0;
     this.touchTarget = null;
+    this.lastNativeTouchAt = 0;
     this.boundPointerDown = this.handlePointerDown.bind(this);
     this.boundPointerMove = this.handlePointerMove.bind(this);
     this.boundPointerUp = this.handlePointerUp.bind(this);
+    this.boundTouchStart = this.handleTouchStart.bind(this);
+    this.boundTouchMove = this.handleTouchMove.bind(this);
+    this.boundTouchEnd = this.handleTouchEnd.bind(this);
   }
 
   async startCamera() {
@@ -640,6 +650,7 @@ class GestureController {
     });
     this.video.srcObject = this.stream;
     await this.video.play();
+    this.callbacks.onVideoState?.("playing");
 
     this.hands = new window.Hands({
       locateFile: (file) => `${this.config.mediapipePath}${file}`,
@@ -653,12 +664,14 @@ class GestureController {
     this.hands.onResults((results) => this.handleResults(results));
     this.running = true;
     this.success = false;
+    this.callbacks.onDebug?.({ phase: this.gesturePhase, progress: this.waveProgress });
     this.loop();
   }
 
   async loop() {
     if (!this.running || !this.hands) return;
     if (this.video.readyState >= 2) {
+      this.callbacks.onVideoState?.(this.video.paused ? "paused" : "playing");
       try {
         await this.hands.send({ image: this.video });
       } catch (error) {
@@ -683,23 +696,40 @@ class GestureController {
     if (this.success) return;
     const landmarks = results.multiHandLandmarks?.[0];
     if (!landmarks) {
+      if (this.handDetected) {
+        this.handDetected = false;
+        this.callbacks.onHandState?.("not detected");
+      }
       this.decayWave();
       return;
     }
 
-    const palm = this.isOpenPalm(landmarks);
-    const wristX = 1 - landmarks[0].x;
-    const wristY = landmarks[0].y;
-    if (palm && !this.palmSeen) {
+    this.handDetected = true;
+    this.callbacks.onHandState?.("detected");
+    if (!this.palmSeen) {
       this.palmSeen = true;
       this.callbacks.onPalmOpen?.();
     }
-    if (!palm) {
-      this.decayWave();
-      return;
-    }
 
-    this.detectWave(wristX, wristY, performance.now());
+    const center = this.getPalmCenter(landmarks);
+    this.detectWave(1 - center.x, center.y, performance.now());
+  }
+
+  getPalmCenter(landmarks) {
+    const palmIndexes = [0, 5, 9, 13, 17];
+    const sum = palmIndexes.reduce(
+      (acc, index) => {
+        const point = landmarks[index];
+        acc.x += point.x;
+        acc.y += point.y;
+        return acc;
+      },
+      { x: 0, y: 0 },
+    );
+    return {
+      x: sum.x / palmIndexes.length,
+      y: sum.y / palmIndexes.length,
+    };
   }
 
   isOpenPalm(landmarks) {
@@ -725,36 +755,51 @@ class GestureController {
     if (this.lastX === null) {
       this.lastX = x;
       this.lastMoveAt = now;
+      this.callbacks.onDebug?.({ phase: this.gesturePhase, progress: this.waveProgress });
       return;
     }
     const dx = x - this.lastX;
     const absDx = Math.abs(dx);
-    const direction = dx > 0 ? 1 : -1;
-    if (absDx > 0.018) {
-      if (this.lastDirection && direction !== this.lastDirection) {
-        this.directionChanges += 1;
-      }
-      this.lastDirection = direction;
+    if (absDx > 0.025) {
+      const elapsed = this.lastMoveAt ? now - this.lastMoveAt : 80;
+      const movementMs = Math.min(160, Math.max(55, elapsed));
+      const distanceBoost = Math.min(0.08, (absDx - 0.025) * 1.4);
+      const increment = movementMs / (this.config.waveSecondsToWish * 1000) + distanceBoost;
+      this.addWaveProgress({
+        x,
+        y,
+        strength: Math.min(1.5, 0.72 + absDx * 18),
+        increment,
+        source: "hand",
+      });
       this.lastMoveAt = now;
-      if (!this.waveStartedAt || now - this.lastWaveEmit > 900) {
-        this.waveStartedAt = now;
-      }
-      const elapsed = now - this.waveStartedAt;
-      const progress = Math.min(1, elapsed / (this.config.waveSecondsToWish * 1000));
-      if (now - this.lastWaveEmit > 120) {
-        this.callbacks.onWave?.({
-          x,
-          y,
-          strength: Math.min(1.4, 0.7 + absDx * 18),
-          progress,
-        });
-        this.lastWaveEmit = now;
-      }
-      if (progress >= 1) this.finish();
+      this.lastX = x;
     } else if (now - this.lastMoveAt > 900) {
       this.decayWave();
     }
-    this.lastX = x;
+  }
+
+  addWaveProgress({ x, y, strength = 1, increment, source }) {
+    if (this.success) return;
+    if (!this.palmSeen) {
+      this.palmSeen = true;
+      this.callbacks.onPalmOpen?.();
+    }
+    this.gesturePhase = "waving";
+    this.waveProgress = Math.min(1, this.waveProgress + increment);
+    this.callbacks.onDebug?.({
+      phase: this.gesturePhase,
+      touch: this.touchActive ? "active" : "idle",
+      progress: this.waveProgress,
+    });
+    this.callbacks.onWave?.({
+      x,
+      y,
+      strength,
+      progress: this.waveProgress,
+      source,
+    });
+    if (this.waveProgress >= 1) this.finish();
   }
 
   decayWave() {
@@ -766,69 +811,154 @@ class GestureController {
   }
 
   enableTouchMode(target = document) {
-    this.touchMode = true;
-    this.success = false;
-    this.palmSeen = false;
-    this.callbacks.onModeChange?.("触摸模式");
+    this.touchEnabled = true;
     if (this.touchTarget === target) return;
     if (this.touchTarget) {
       this.touchTarget.removeEventListener("pointerdown", this.boundPointerDown);
       this.touchTarget.removeEventListener("pointermove", this.boundPointerMove);
       this.touchTarget.removeEventListener("pointerup", this.boundPointerUp);
       this.touchTarget.removeEventListener("pointercancel", this.boundPointerUp);
+      this.touchTarget.removeEventListener("touchstart", this.boundTouchStart);
+      this.touchTarget.removeEventListener("touchmove", this.boundTouchMove);
+      this.touchTarget.removeEventListener("touchend", this.boundTouchEnd);
+      this.touchTarget.removeEventListener("touchcancel", this.boundTouchEnd);
     }
     target.addEventListener("pointerdown", this.boundPointerDown, { passive: true });
     target.addEventListener("pointermove", this.boundPointerMove, { passive: true });
     target.addEventListener("pointerup", this.boundPointerUp, { passive: true });
     target.addEventListener("pointercancel", this.boundPointerUp, { passive: true });
+    target.addEventListener("touchstart", this.boundTouchStart, { passive: false });
+    target.addEventListener("touchmove", this.boundTouchMove, { passive: false });
+    target.addEventListener("touchend", this.boundTouchEnd, { passive: true });
+    target.addEventListener("touchcancel", this.boundTouchEnd, { passive: true });
     this.touchTarget = target;
   }
 
   handlePointerDown(event) {
-    if (!this.touchMode || this.success) return;
+    if (this.isInteractiveTarget(event.target)) return;
+    if (performance.now() - this.lastNativeTouchAt < 700) return;
+    this.startTouchWave(event.clientX, event.clientY);
+  }
+
+  handlePointerMove(event) {
+    if (this.isInteractiveTarget(event.target)) return;
+    if (performance.now() - this.lastNativeTouchAt < 700) return;
+    this.moveTouchWave(event.clientX, event.clientY);
+  }
+
+  handlePointerUp() {
+    this.endTouchWave();
+  }
+
+  handleTouchStart(event) {
+    if (!event.touches?.length) return;
+    if (this.isInteractiveTarget(event.target)) return;
+    this.lastNativeTouchAt = performance.now();
+    if (this.canInteract()) event.preventDefault();
+    const touch = event.touches[0];
+    this.startTouchWave(touch.clientX, touch.clientY);
+  }
+
+  handleTouchMove(event) {
+    if (!event.touches?.length) return;
+    if (this.isInteractiveTarget(event.target)) return;
+    this.lastNativeTouchAt = performance.now();
+    if (this.canInteract()) event.preventDefault();
+    const touch = event.touches[0];
+    this.moveTouchWave(touch.clientX, touch.clientY);
+  }
+
+  handleTouchEnd() {
+    this.endTouchWave();
+  }
+
+  startTouchWave(clientX, clientY) {
+    if (!this.touchEnabled || this.success || !this.canInteract()) return;
     this.pointerActive = true;
-    this.touchLastX = event.clientX;
-    this.touchWaveStartedAt = 0;
+    this.touchActive = true;
+    this.touchMode = true;
+    this.touchLastX = clientX;
+    this.touchWaveStartedAt = performance.now();
+    this.callbacks.onModeChange?.("触摸模式");
+    this.callbacks.onTouchState?.("active");
     if (!this.palmSeen) {
       this.palmSeen = true;
       this.callbacks.onPalmOpen?.();
     }
+    this.callbacks.onTouchPrompt?.();
+    this.callbacks.onDebug?.({ touch: "active", phase: this.gesturePhase, progress: this.waveProgress });
   }
 
-  handlePointerMove(event) {
-    if (!this.pointerActive || this.success) return;
-    const now = performance.now();
-    const dx = event.clientX - this.touchLastX;
-    if (Math.abs(dx) > 10) {
-      if (!this.touchWaveStartedAt || now - this.lastMoveAt > 820) {
-        this.touchWaveStartedAt = now;
-      }
-      this.lastMoveAt = now;
-      const progress = Math.min(1, (now - this.touchWaveStartedAt) / (this.config.waveSecondsToWish * 1000));
-      this.callbacks.onWave?.({
-        x: event.clientX / window.innerWidth,
-        y: event.clientY / window.innerHeight,
-        strength: Math.min(1.5, 0.8 + Math.abs(dx) / 80),
-        progress,
-      });
-      if (progress >= 1) this.finish();
+  moveTouchWave(clientX, clientY) {
+    if (!this.pointerActive || this.success || !this.canInteract()) return;
+    if (this.touchLastX === null) {
+      this.touchLastX = clientX;
+      return;
     }
-    this.touchLastX = event.clientX;
+    const now = performance.now();
+    const dx = clientX - this.touchLastX;
+    const absDx = Math.abs(dx);
+    if (absDx > 8) {
+      const elapsed = this.lastMoveAt ? now - this.lastMoveAt : 80;
+      const movementMs = Math.min(150, Math.max(55, elapsed));
+      const distanceBoost = Math.min(0.08, absDx / Math.max(360, window.innerWidth) * 0.9);
+      const increment = movementMs / (this.config.waveSecondsToWish * 1000) + distanceBoost;
+      this.lastMoveAt = now;
+      this.callbacks.onTouchPrompt?.();
+      this.addWaveProgress({
+        x: clientX / window.innerWidth,
+        y: clientY / window.innerHeight,
+        strength: Math.min(1.5, 0.85 + absDx / 90),
+        increment,
+        source: "touch",
+      });
+      this.touchLastX = clientX;
+    }
   }
 
-  handlePointerUp() {
+  endTouchWave() {
     this.pointerActive = false;
+    this.touchActive = false;
     this.touchLastX = null;
+    this.callbacks.onTouchState?.("idle");
+    this.callbacks.onDebug?.({ touch: "idle", phase: this.gesturePhase, progress: this.waveProgress });
+  }
+
+  canInteract() {
+    return this.callbacks.canInteract?.() ?? true;
+  }
+
+  isInteractiveTarget(target) {
+    return Boolean(target?.closest?.("button,a,input,textarea,select"));
   }
 
   finish() {
     if (this.success) return;
     this.success = true;
+    this.gesturePhase = "complete";
+    this.waveProgress = 1;
+    this.callbacks.onDebug?.({ phase: "complete", progress: 1, touch: this.touchActive ? "active" : "idle" });
     this.callbacks.onSuccess?.();
+  }
+
+  forceComplete() {
+    if (this.success) return;
+    this.palmSeen = true;
+    this.gesturePhase = "waving";
+    this.addWaveProgress({
+      x: 0.5,
+      y: 0.45,
+      strength: 1.4,
+      increment: 1,
+      source: "skip",
+    });
   }
 
   reset() {
     this.palmSeen = false;
+    this.handDetected = false;
+    this.gesturePhase = "wake";
+    this.waveProgress = 0;
     this.waveStartedAt = 0;
     this.lastX = null;
     this.lastMoveAt = 0;
@@ -837,6 +967,11 @@ class GestureController {
     this.success = false;
     this.touchWaveStartedAt = 0;
     this.pointerActive = false;
+    this.touchActive = false;
+    this.touchLastX = null;
+    this.callbacks.onHandState?.("not detected");
+    this.callbacks.onTouchState?.("idle");
+    this.callbacks.onDebug?.({ phase: "wake", progress: 0, touch: "idle" });
   }
 
   distance(a, b) {
@@ -863,6 +998,12 @@ const accessTitle = document.getElementById("accessTitle");
 const accessAddress = document.getElementById("accessAddress");
 const deviceHint = document.getElementById("deviceHint");
 const accessQrCanvas = document.getElementById("accessQrCanvas");
+const skipGestureButton = document.getElementById("skipGestureButton");
+const debugVideo = document.getElementById("debugVideo");
+const debugHand = document.getElementById("debugHand");
+const debugPhase = document.getElementById("debugPhase");
+const debugTouch = document.getElementById("debugTouch");
+const debugProgress = document.getElementById("debugProgress");
 
 applyCopyConfig();
 initAccessPanel();
@@ -871,15 +1012,34 @@ const cake = new ParticleCake(canvas, CONFIG);
 const gesture = new GestureController(
   video,
   {
+    canInteract() {
+      return screens.play.classList.contains("is-active") && successPanel.hidden;
+    },
     onModeChange(label) {
       modeLabel.textContent = label;
+    },
+    onVideoState(state) {
+      updateDebug({ video: state });
+    },
+    onHandState(state) {
+      updateDebug({ hand: state });
+    },
+    onTouchState(state) {
+      updateDebug({ touch: state });
+    },
+    onDebug(nextState) {
+      updateDebug(nextState);
     },
     onStatus(message) {
       setStatus(message);
     },
+    onTouchPrompt() {
+      setStatus("继续滑动，蜡烛快灭啦");
+    },
     onPalmOpen() {
       cake.wakeCake();
-      setStatus(gesture.touchMode ? getBlowPrompt() : "蛋糕被乖乖唤醒啦");
+      updateDebug({ phase: "waving" });
+      setStatus(gesture.touchMode ? "继续滑动，蜡烛快灭啦" : "左右挥手，吹灭蜡烛");
     },
     onWave({ x, y, strength, progress }) {
       const px = x * window.innerWidth;
@@ -887,6 +1047,7 @@ const gesture = new GestureController(
       cake.addWave(px, py, strength);
       cake.setWaveProgress(progress);
       progressBar.style.width = `${Math.round(progress * 100)}%`;
+      updateDebug({ phase: progress >= 1 ? "complete" : "waving", progress });
       if (progress < 1) {
         setStatus(getBlowPrompt());
       }
@@ -895,8 +1056,10 @@ const gesture = new GestureController(
       if (!gesture.success) setStatus(getBlowPrompt());
     },
     onSuccess() {
-      cake.completeWish();
+      if (cake.mode !== "success") cake.completeWish();
       progressBar.style.width = "100%";
+      skipGestureButton.hidden = true;
+      updateDebug({ phase: "complete", progress: 1 });
       setStatus("愿望已经被星星收到");
       setTimeout(() => {
         successPanel.hidden = false;
@@ -987,8 +1150,18 @@ function setStatus(message) {
   statusText.textContent = message;
 }
 
+function updateDebug(nextState = {}) {
+  if (nextState.video !== undefined) debugVideo.textContent = nextState.video;
+  if (nextState.hand !== undefined) debugHand.textContent = nextState.hand;
+  if (nextState.phase !== undefined) debugPhase.textContent = nextState.phase;
+  if (nextState.touch !== undefined) debugTouch.textContent = nextState.touch;
+  if (nextState.progress !== undefined) {
+    debugProgress.textContent = `${Math.round(nextState.progress * 100)}%`;
+  }
+}
+
 function getBlowPrompt() {
-  return gesture.touchMode ? "左右滑动 3 秒，吹灭蜡烛" : "继续挥手，吹灭蜡烛";
+  return gesture.touchMode ? "继续滑动，蜡烛快灭啦" : "左右挥手，吹灭蜡烛";
 }
 
 function showFallback(message) {
@@ -999,10 +1172,13 @@ function showFallback(message) {
 async function beginGestureMode() {
   fallbackPanel.hidden = true;
   successPanel.hidden = true;
+  skipGestureButton.hidden = false;
   progressBar.style.width = "0%";
   setStatus("张开手掌，唤醒蛋糕");
   showScreen("play");
   gesture.reset();
+  gesture.touchMode = false;
+  gesture.enableTouchMode(document.body);
   try {
     await gesture.startCamera();
   } catch (error) {
@@ -1013,17 +1189,22 @@ async function beginGestureMode() {
 function beginTouchMode() {
   fallbackPanel.hidden = true;
   successPanel.hidden = true;
+  skipGestureButton.hidden = false;
   progressBar.style.width = "0%";
   gesture.stopCamera();
   gesture.reset();
+  gesture.touchMode = true;
   showScreen("play");
-  gesture.enableTouchMode(screens.play);
+  gesture.enableTouchMode(document.body);
+  modeLabel.textContent = "触摸模式";
   cake.wakeCake();
   setStatus("左右滑动 3 秒，吹灭蜡烛");
+  updateDebug({ video: "idle", hand: "not detected", phase: "waving", touch: "idle", progress: 0 });
 }
 
 function replayCake() {
   successPanel.hidden = true;
+  skipGestureButton.hidden = false;
   progressBar.style.width = "0%";
   gesture.reset();
   cake.reset("scattered");
@@ -1031,6 +1212,7 @@ function replayCake() {
   if (gesture.touchMode) {
     cake.wakeCake();
     setStatus("左右滑动 3 秒，吹灭蜡烛");
+    updateDebug({ phase: "waving", progress: 0 });
   } else {
     setStatus("张开手掌，唤醒蛋糕");
     modeLabel.textContent = gesture.running ? "手势识别中" : "等待手势";
@@ -1043,6 +1225,11 @@ document.getElementById("startWishButton").addEventListener("click", () => {
 
 document.getElementById("startGestureButton").addEventListener("click", beginGestureMode);
 document.getElementById("touchFallbackButton").addEventListener("click", beginTouchMode);
+skipGestureButton.addEventListener("click", () => {
+  cake.wakeCake();
+  setStatus("愿望已经被星星收到");
+  gesture.forceComplete();
+});
 document.getElementById("openSurpriseButton").addEventListener("click", () => {
   showScreen("surprise");
 });

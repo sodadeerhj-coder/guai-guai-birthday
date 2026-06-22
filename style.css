@@ -348,6 +348,10 @@ p {
   pointer-events: none;
 }
 
+.screen-play {
+  touch-action: none;
+}
+
 .camera-chip {
   justify-self: start;
   display: inline-flex;
@@ -393,6 +397,30 @@ p {
   transition: width 160ms linear;
 }
 
+.debug-panel {
+  position: absolute;
+  top: max(76px, calc(env(safe-area-inset-top) + 70px));
+  left: 16px;
+  z-index: 3;
+  display: grid;
+  gap: 2px;
+  max-width: min(270px, calc(100vw - 32px));
+  padding: 9px 11px;
+  border: 1px solid rgba(122, 224, 255, 0.16);
+  border-radius: 8px;
+  background: rgba(2, 11, 24, 0.42);
+  color: rgba(222, 248, 255, 0.76);
+  font-size: 0.68rem;
+  line-height: 1.32;
+  pointer-events: none;
+  backdrop-filter: blur(12px);
+}
+
+.debug-panel b {
+  color: rgba(142, 238, 255, 0.95);
+  font-weight: 800;
+}
+
 .status-card {
   position: absolute;
   left: 50%;
@@ -406,6 +434,7 @@ p {
   box-shadow: 0 0 26px rgba(45, 183, 255, 0.14);
   transform: translateX(-50%);
   backdrop-filter: blur(14px);
+  pointer-events: none;
 }
 
 .status-card p {
@@ -427,6 +456,29 @@ p {
     0 0 42px rgba(51, 204, 255, 0.28),
     inset 0 1px 0 rgba(255, 255, 255, 0.08);
   backdrop-filter: blur(18px);
+}
+
+.skip-gesture-button {
+  position: absolute;
+  left: 50%;
+  bottom: max(94px, calc(env(safe-area-inset-bottom) + 88px));
+  z-index: 4;
+  min-height: 34px;
+  max-width: calc(100vw - 48px);
+  padding: 0 16px;
+  border: 1px solid rgba(136, 229, 255, 0.22);
+  border-radius: 999px;
+  background: rgba(4, 17, 34, 0.42);
+  color: rgba(225, 248, 255, 0.78);
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  transform: translateX(-50%);
+  backdrop-filter: blur(12px);
+}
+
+.skip-gesture-button:active {
+  transform: translateX(-50%) translateY(1px);
 }
 
 .success-panel[hidden],
