@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#020712" />
+    <title>Happy Birthday FOR 乖乖</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <canvas id="sceneCanvas" aria-hidden="true"></canvas>
+
+    <main id="app" class="app-shell">
+      <section id="screenStart" class="screen screen-start is-active" data-screen="start">
+        <div class="top-glow"></div>
+        <div class="hero-copy">
+          <p class="eyebrow" id="birthdayText">1993.06.29</p>
+          <h1>
+            <span id="heroTitleMain">Happy Birthday</span>
+            <strong id="heroTitleSub">FOR 乖乖</strong>
+          </h1>
+        </div>
+        <div class="preview-ring" aria-hidden="true">
+          <span></span>
+          <span></span>
+          <span></span>
+        </div>
+        <div class="start-actions">
+          <button class="primary-button" id="startWishButton" type="button">
+            开启生日许愿
+          </button>
+          <div class="access-panel" id="accessPanel">
+            <div class="qr-wrap" id="qrWrap" aria-label="手机访问二维码">
+              <canvas id="accessQrCanvas" width="112" height="112"></canvas>
+            </div>
+            <div class="access-copy">
+              <p class="access-title" id="accessTitle">手机访问二维码</p>
+              <p class="access-address" id="accessAddress">正在读取当前地址...</p>
+              <p class="access-hint" id="deviceHint">电脑端请用手机访问同一地址</p>
+              <p class="access-note">局域网 http 可测试触摸模式，摄像头手势需要 HTTPS</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="screenPermission" class="screen screen-permission" data-screen="permission">
+        <div class="copy-block">
+          <p class="eyebrow">CAMERA WISH</p>
+          <h2>请允许摄像头权限</h2>
+          <p>用手势点亮乖乖的生日蛋糕</p>
+        </div>
+        <button class="primary-button" id="startGestureButton" type="button">
+          开始手势互动
+        </button>
+        <div id="fallbackPanel" class="fallback-panel" hidden>
+          <p id="cameraErrorText">摄像头暂时不可用，用手指滑动也可以完成许愿。</p>
+          <button class="secondary-button" id="touchFallbackButton" type="button">
+            用手指滑动许愿
+          </button>
+        </div>
+      </section>
+
+      <section id="screenPlay" class="screen screen-play" data-screen="play">
+        <div class="play-hud">
+          <div class="camera-chip">
+            <video id="cameraVideo" class="camera-video" autoplay muted playsinline></video>
+            <span id="modeLabel">等待手势</span>
+          </div>
+          <div class="progress-shell" aria-label="吹蜡烛进度">
+            <span id="wishProgressBar"></span>
+          </div>
+        </div>
+
+        <div class="status-card">
+          <p id="statusText">张开手掌，唤醒蛋糕</p>
+        </div>
+
+        <div id="successPanel" class="success-panel" hidden>
+          <p class="eyebrow">WISH COMPLETE</p>
+          <h2 id="successTitle">乖乖，生日快乐</h2>
+          <p id="successMessage">愿你永远自由、明亮、温柔、、像小朋友也没有关系~</p>
+          <button class="primary-button" id="openSurpriseButton" type="button">
+            打开最终惊喜
+          </button>
+        </div>
+      </section>
+
+      <section id="screenSurprise" class="screen screen-surprise" data-screen="surprise">
+        <div class="letter-card">
+          <p class="eyebrow">FINAL GIFT</p>
+          <h2 id="finalGiftTitle">给乖乖的生日礼物</h2>
+          <p id="finalGiftText">
+            这里先留给真正的生日信。等我写好之后，就把最想说的话放在这里。
+          </p>
+          <button class="primary-button" id="replayButton" type="button">
+            再看一次粒子蛋糕
+          </button>
+        </div>
+      </section>
+    </main>
+
+    <script src="./assets/vendor/mediapipe/hands.js"></script>
+    <script src="./assets/vendor/qrcode/qrcode.js"></script>
+    <script src="./script.js"></script>
+  </body>
+</html>
